@@ -1,0 +1,379 @@
+# Builds the Implementation Guide, checks the publisher's validation results and
+# publishes to GitHub Pages: one preview per branch, releases at the site root.
+
+name: Build and Publish IG
+
+on:
+  push:
+    branches:
+      - '**'
+      # Dependabot branches build through their PR instead (see the job
+      # condition below), which keeps a bot branch from publishing a Pages
+      # preview that nobody asked for.
+      - '!dependabot/**'
+      - '!gh-pages'
+  pull_request:
+  # Publishing a GitHub release builds that tag and promotes it to the site
+  # root. The tag must match the version in sushi-config.yaml.
+  release:
+    types: [published]
+
+permissions:
+  actions: write
+  contents: write
+  # PR comments go through the issues API, hence both scopes.
+  issues: write
+  pull-requests: write
+
+jobs:
+
+  build:
+    runs-on: ubuntu-latest
+    # A branch in this repo already builds on its push event, so the PR run
+    # would be a second build of the same commit. Two kinds of PR have no push
+    # event to rely on: those from forks, and Dependabot's, whose branches are
+    # excluded from the push trigger above. Without the last clause a
+    # Dependabot PR would build nowhere at all and merge unverified.
+    if: >-
+      github.event_name != 'pull_request' ||
+      github.event.pull_request.head.repo.full_name != github.repository ||
+      startsWith(github.head_ref, 'dependabot/')
+    # An IG build that hangs would otherwise sit in the default 6h timeout.
+    timeout-minutes: 45
+    container:
+      image: ghcr.io/gefyra/ig-publisher:latest
+    env:
+      INPUT_DIR: .
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      # Fail before the (slow) build rather than after, and never publish an IG
+      # under a version number it does not actually carry.
+      - name: Resolve release version
+        id: release
+        if: github.event_name == 'release'
+        shell: bash
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          set -euo pipefail
+          version="${TAG#v}"
+          configured="$(awk '/^version:/ {print $2; exit}' sushi-config.yaml)"
+          if [ "${version}" != "${configured}" ]; then
+            echo "Release tag '${TAG}' resolves to version ${version}," >&2
+            echo "but sushi-config.yaml declares ${configured}." >&2
+            exit 1
+          fi
+          echo "version=${version}" >> "${GITHUB_OUTPUT}"
+
+      # Run SUSHI (FSH -> FHIR conversion)
+      - name: Run SUSHI
+        shell: bash
+        run: |
+          set -euo pipefail
+          sushi ${{ env.INPUT_DIR }}
+
+      # Run the HL7 FHIR IG Publisher. -allow-committed-scripts accepts the
+      # _genonce/_build/_updatePublisher scripts this template ships in its
+      # root; without it IG Publisher 3.x reports them as an error in qa.html.
+      - name: Build IG
+        shell: bash
+        run: |
+          set -euo pipefail
+          igpublisher -ig ${{ env.INPUT_DIR }} -no-sushi -allow-committed-scripts
+
+      # Uploaded before the QA gate, so a failing build still leaves qa.html
+      # behind to look at.
+      - name: Upload Build Results
+        uses: actions/upload-artifact@v7
+        with:
+          name: fhir-ig
+          path: |
+            ${{ env.INPUT_DIR }}/output
+          retention-days: 14
+
+      # The publisher reports validation results in qa.xml instead of through
+      # its exit code, so nothing fails on errors unless we look ourselves.
+      # The renderer turns those issues into inline annotations and a summary
+      # table, and fails the job if any error survives the filters below.
+      - name: Check IG validation results
+        id: validation
+        # A validation error is a statement about the IG, not a build failure.
+        # Letting it end the job here would skip publishing -- that is, the
+        # rendered output one needs in order to understand those errors. The run
+        # still turns red, in the last step of this job.
+        continue-on-error: true
+        uses: patrick-werner/validation-outcome-markdown-renderer@v1
+        with:
+          # qa.xml is the publisher's own OperationOutcome bundle; the renderer
+          # detects XML from the content, so it is consumed as-is.
+          bundle-file: ${{ env.INPUT_DIR }}/output/qa.xml
+          # Warnings are annotated for visibility but do not fail the build --
+          # only errors do. Warnings meant to stay are silenced in
+          # input/ignoreWarnings.txt, which the publisher applies before this.
+          include: warnings
+          # Known errors outside this IG, each as filename|messageId|details|location.
+          # fhir2.base.template (build of 2026-11-26) sets the IG parameter
+          # path-image-source, which the ig-parameters value set of
+          # hl7.fhir.uv.tools (1.3.0) doesn't list yet. Remove these two lines
+          # once a newer tools package knows the code.
+          filters: |
+            |UNABLE_TO_INFER_CODESYSTEM|*path-image-source*|
+            |Terminology_TX_NoValid_16|*path-image-source*|
+          # Written even when the step fails, so the PR comment below can
+          # report the errors that caused the failure. Kept explicit because
+          # that step reads the very same path.
+          pr-summary-path: pr-summary.md
+
+      # Mark repository as safe to avoid dubious ownership warnings
+      - name: Mark repository as safe
+        if: github.event_name != 'pull_request'
+        run: git config --global --add safe.directory ${{ github.workspace }}
+
+      # Publish the IG output to a branch-specific preview directory
+      - name: Publish branch preview to GitHub Pages
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/heads/')
+        shell: bash
+        env:
+          REPO: ${{ github.repository }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          OUTPUT_DIR: ${{ env.INPUT_DIR }}/output
+        run: scripts/gh-pages.sh publish-preview "${GITHUB_REF_NAME}"
+
+      # Promote a published release to the site root and archive it by version
+      - name: Publish release to GitHub Pages
+        if: github.event_name == 'release'
+        shell: bash
+        env:
+          REPO: ${{ github.repository }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          OUTPUT_DIR: ${{ env.INPUT_DIR }}/output
+        run: scripts/gh-pages.sh publish-release "${{ steps.release.outputs.version }}"
+
+      - name: Announce published URL
+        id: announce_url
+        if: >-
+          (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/')) ||
+          github.event_name == 'release'
+        shell: bash
+        env:
+          RELEASE_VERSION: ${{ steps.release.outputs.version }}
+        run: |
+          set -eu
+          site="https://${GITHUB_REPOSITORY_OWNER}.github.io/${GITHUB_REPOSITORY#*/}"
+          if [ "${GITHUB_EVENT_NAME}" = release ]; then
+            url="${site}/"
+            what="release ${RELEASE_VERSION}"
+          else
+            url="${site}/branches/${GITHUB_REF_NAME}/"
+            what="branch \`${GITHUB_REF_NAME}\`"
+          fi
+          echo "Published to ${url}"
+          printf '### Deployment\n[Open published IG for %s](%s)\n' "${what}" "${url}" >> "${GITHUB_STEP_SUMMARY}"
+          echo "published_url=${url}" >> "${GITHUB_OUTPUT}"
+          # Handed to the pr-comment job, which cannot infer from the run's
+          # conclusion whether a preview exists: validation errors turn the run
+          # red without preventing the publish above.
+          printf '%s' "${url}" > published-url.txt
+
+      # Uploaded after publishing so that it carries the URL as well. Kept out of
+      # the fhir-ig artifact because that one goes up before validation has run.
+      - name: Upload PR summary
+        if: ${{ !cancelled() && github.event_name == 'push' && startsWith(github.ref, 'refs/heads/') }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: pr-summary
+          path: |
+            pr-summary.md
+            published-url.txt
+          # Both are absent when the build died early; the pr-comment job handles
+          # a missing summary on its own.
+          if-no-files-found: ignore
+          retention-days: 14
+
+      # Repo-internal PRs are built by their branch's push event, not by the
+      # pull_request event, so the PR feedback has to be posted from here.
+      # Runs even when validation failed -- that is when the report matters
+      # most -- but not when the job was cancelled.
+      - name: Upsert PR comment with build results
+        if: ${{ !cancelled() && github.event_name == 'push' && startsWith(github.ref, 'refs/heads/') }}
+        uses: actions/github-script@v9
+        env:
+          BRANCH_NAME: ${{ github.ref_name }}
+          PUBLISHED_URL: ${{ steps.announce_url.outputs.published_url }}
+          # Written by the validation step above.
+          SUMMARY_PATH: pr-summary.md
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        with:
+          script: |
+            const fs = require('fs');
+            const { buildBody, findOpenPr, upsertComment } =
+              require(`${process.env.GITHUB_WORKSPACE}/.github/scripts/pr-comment.js`);
+            const { owner, repo } = context.repo;
+            const branch = process.env.BRANCH_NAME;
+
+            // The renderer writes the same markdown it puts in the job summary.
+            // Absent means the build died before validation ran.
+            let validation = '';
+            try {
+              validation = fs.readFileSync(process.env.SUMMARY_PATH, 'utf8');
+            } catch {
+              core.info('No validation summary found; reporting the deployment only.');
+            }
+
+            const body = buildBody({
+              validation,
+              url: process.env.PUBLISHED_URL,
+              branch,
+              runUrl: process.env.RUN_URL,
+            });
+            if (!body) {
+              core.info('Neither a validation summary nor a published URL; skipping PR comment.');
+              return;
+            }
+
+            // A PR opened after this point gets its comment from the pr-comment
+            // job instead -- this run is already past looking.
+            const pr = await findOpenPr({ github, owner, repo, branch });
+            if (!pr) {
+              core.info(`No open PR found for branch ${branch}; skipping PR comment.`);
+              return;
+            }
+
+            await upsertComment({ github, core, owner, repo, prNumber: pr.number, body });
+
+      # Last, so that everything above it has already run. Publishing
+      # deliberately does not depend on validation, which leaves this as the only
+      # thing that makes a build with errors visible as a failure -- and as what
+      # a branch protection rule can be pointed at.
+      - name: Fail when the IG has validation errors
+        if: steps.validation.outcome == 'failure'
+        run: |
+          echo "The IG Publisher reported validation errors." >&2
+          echo "See the annotations on this run and the summary above." >&2
+          exit 1
+
+  # Reports a push build's result on a PR that did not exist yet while that
+  # build was running. The build job skips repo-internal, non-dependabot PRs
+  # because the branch's push event already built the same commit, and that push
+  # run posts the comment itself -- but only if it finds an open PR when it gets
+  # there. Push the branch, then open the PR a moment later, and nothing ever
+  # reports back: the pull_request run is skipped and the push run is done
+  # looking. This job builds nothing; it only replays the finished run's result.
+  pr-comment:
+    runs-on: ubuntu-latest
+    # The exact complement of the build job's condition, restricted to the two
+    # actions that can open the gap. On synchronize the PR already exists, so
+    # the push run triggered by that same commit finds it without help.
+    if: >-
+      github.event_name == 'pull_request' &&
+      (github.event.action == 'opened' || github.event.action == 'reopened') &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      !startsWith(github.head_ref, 'dependabot/')
+    permissions:
+      # Reading another run's artifact needs actions:read, which the workflow's
+      # default permissions do not include.
+      actions: read
+      contents: read
+      issues: write
+      pull-requests: write
+
+    steps:
+      # Only the shared helper is needed, not the IG sources.
+      - name: Checkout comment helper
+        uses: actions/checkout@v7
+        with:
+          sparse-checkout: .github/scripts
+          sparse-checkout-cone-mode: false
+
+      - name: Find the push build for this commit
+        id: push_run
+        uses: actions/github-script@v9
+        env:
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        with:
+          script: |
+            const { owner, repo } = context.repo;
+            const { data } = await github.rest.actions.listWorkflowRuns({
+              owner, repo,
+              workflow_id: 'ig-publisher.yml',
+              head_sha: process.env.HEAD_SHA,
+              event: 'push',
+              status: 'completed',
+              per_page: 100,
+            });
+
+            // Newest first. A push build still in flight is deliberately left
+            // alone: it will find this PR by itself and comment, so stepping in
+            // here would only race it with a half-finished result.
+            const run = data.workflow_runs[0];
+            if (!run) {
+              core.info('No completed push build for this commit; it will comment on its own.');
+              return;
+            }
+
+            core.setOutput('run_id', String(run.id));
+            core.setOutput('run_url', run.html_url);
+
+      - name: Download that run's PR summary
+        if: steps.push_run.outputs.run_id
+        # Expired after 14 days, or never written because the build died before
+        # validation. Both stay reportable, just without the findings table.
+        continue-on-error: true
+        uses: actions/download-artifact@v8
+        with:
+          name: pr-summary
+          run-id: ${{ steps.push_run.outputs.run_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Upsert PR comment with build results
+        if: steps.push_run.outputs.run_id
+        uses: actions/github-script@v9
+        env:
+          BRANCH_NAME: ${{ github.event.pull_request.head.ref }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          SUMMARY_PATH: pr-summary.md
+          RUN_URL: ${{ steps.push_run.outputs.run_url }}
+        with:
+          script: |
+            const fs = require('fs');
+            const { buildBody, upsertComment } =
+              require(`${process.env.GITHUB_WORKSPACE}/.github/scripts/pr-comment.js`);
+            const { owner, repo } = context.repo;
+            const branch = process.env.BRANCH_NAME;
+
+            let validation = '';
+            try {
+              validation = fs.readFileSync(process.env.SUMMARY_PATH, 'utf8');
+            } catch {
+              core.info('No validation summary artifact; reporting the deployment only.');
+            }
+
+            // Read rather than inferred from the run's conclusion: validation
+            // errors turn a run red without preventing the publish, so the
+            // conclusion says nothing about whether a preview exists.
+            let url = '';
+            try {
+              url = fs.readFileSync('published-url.txt', 'utf8').trim();
+            } catch {
+              core.info('No published URL recorded; reporting the findings only.');
+            }
+
+            const body = buildBody({
+              validation,
+              url,
+              branch,
+              runUrl: process.env.RUN_URL,
+            });
+            if (!body) {
+              core.info('Neither a validation summary nor a published URL; skipping PR comment.');
+              return;
+            }
+
+            await upsertComment({
+              github, core, owner, repo,
+              prNumber: Number(process.env.PR_NUMBER),
+              body,
+            });

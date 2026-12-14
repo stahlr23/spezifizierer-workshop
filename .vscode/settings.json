@@ -1,0 +1,75 @@
+{
+  "VsCodeTaskButtons.showCounter": true,
+  "VsCodeTaskButtons.tasks": [
+    {
+      "label": "$(tools) Build",
+      "tasks": [
+        {
+          "label": "$(tools) SUSHI Build",
+          "task": "SUSHI: Build FSH",
+          "description": "Build FSH files with SUSHI"
+        },
+        {
+          "label": "$(package) Full Build",
+          "task": "IG Publisher: Full Build",
+          "description": "Run complete IG Publisher build"
+        },
+        {
+          "label": "$(cloud-download) Update Publisher",
+          "task": "Update IG Publisher",
+          "description": "Update IG Publisher to latest version"
+        },
+        {
+          "label": "$(archive) Download Dependencies",
+          "task": "FHIR Package: Download and Snapshot Dependencies",
+          "description": "Download and snapshot FHIR package dependencies"
+        },
+        {
+          "label": "$(paintcan) Add Custom Template",
+          "task": "Add Custom Template",
+          "description": "Copy a starter template with logo and colors to custom-template/"
+        },
+        {
+          "label": "$(book) Add Example Page",
+          "task": "Add Example Page",
+          "description": "Add a page with examples of IG Publisher features"
+        }
+      ],
+      "tooltip": "Build & Update Tasks"
+    },
+    {
+      "label": "$(globe) Serve IG",
+      "task": "Serve IG Locally",
+      "tooltip": "Serve IG locally on port 8080"
+    },
+    {
+      "label": "$(git-commit) Commit & Push",
+      "task": "Git: Commit & Push",
+      "tooltip": "Commit all changes and push the current branch"
+    },
+    {
+      "label": "$(cloud-download) Download",
+      "tasks": [
+        {
+          "label": "$(file-zip) Download IG",
+          "task": "Download: IG Package",
+          "description": "Download full-ig.zip from output/"
+        },
+        {
+          "label": "$(sparkle) Download AI Package",
+          "task": "Download: AI Package",
+          "description": "Download ai.zip, the guide as Markdown for AI tools"
+        },
+        {
+          "label": "$(file-code) Download JSON Files",
+          "task": "Download: JSON Resources",
+          "description": "JSON files from fsh-generated/resources as a ZIP"
+        }
+      ],
+      "tooltip": "Download build artifacts"
+    }
+  ],
+  "github.copilot.chat.startupMessage": false,
+  "github.copilot.chat.welcomeMessage": "never",
+  "workbench.secondarySideBar.defaultVisibility": "hidden"
+}
