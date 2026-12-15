@@ -3,10 +3,10 @@
 # │  used properties are included. For a list of all supported properties and their functions,     │
 # │  see: https://fshschool.org/docs/sushi/configuration/.                                         │
 # ╰────────────────────────────────────────────────────────────────────────────────────────────────╯
-id: info.gefyra.training
-canonical: http://gefyra.info/training
-name: SchulungsIG
-title: Schulungs-IG
+id: info.organisation.beispiel
+canonical: http://organisation.info/beispiel
+name: UebungsIG
+title: Übungs IG
 description: Beispiel-Implementation-Guide als Ausgangspunkt für eigene FHIR-Profile mit SUSHI und dem IG Publisher
 status: draft # draft | active | retired | unknown
 version: 0.1.0
@@ -16,15 +16,16 @@ releaseLabel: ci-build
 # license: CC0-1.0 # https://www.hl7.org/fhir/valueset-spdx-license.html
 # jurisdiction: urn:iso:std:iso:3166#US "United States of America" # https://www.hl7.org/fhir/valueset-jurisdiction.html
 publisher:
-  name: Gefyra GmbH
-  url: https://gefyra.info/
+  name: stahlr
+  url: https://organisation.info/
   # email: test@example.org
 
 # The dependencies property corresponds to IG.dependsOn. The key is the
 # package id and the value is the version (or dev/current). For advanced
 # use cases, the value can be an object with keys for id, uri, and version.
 #
-# dependencies:
+dependencies:
+  ufp.core: 0.6.0
 #   hl7.fhir.us.core: 3.1.0
 #   hl7.fhir.us.mcode:
 #     id: mcode
@@ -79,6 +80,7 @@ menu:
   Startseite: index.html
   Artefakte: artifacts.html
   Downloads: downloads.html
+  Template: custom-template.html
 
 # ╭───────────────────────────Less Common Implementation Guide Properties──────────────────────────╮
 # │  Uncomment the properties below to configure additional properties on the ImplementationGuide  │
