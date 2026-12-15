@@ -18,7 +18,7 @@ Description: "Dies ist lediglich ein Schulungsprofil"
 //  * system = "http://fhir.ufp/NamingSystem/ufp-citizen-id" (exactly)
 * identifier[kvID] ^patternIdentifier.system = "http://fhir.de/sid/gkv/kvid-10"
   * value 1.. MS
-  * value obeys kvid-pattern
+  * value obeys kvid-pattern // Übung 7
   * system 1.. MS
 //  * system = "http://fhir.de/sid/gkv/kvid-10" (exactly)
 * name ^slicing.discriminator.type = #value
@@ -80,28 +80,6 @@ Description: "Beispielpatient"
   * system = "http://fhir.ufp/ValueSet/species"
   * dispaly = "Androide" */
 
-Instance: BeispielPatient2
-InstanceOf: PatientenProfil
-Description: "Beispielpatient"
-* identifier[buergerID].value = "12345678910"
-* identifier[kvID].value = "123123" 
-* name[offiziellerName]
-  * family = "Mustermann"
-  * given = "Maximilian"
-* name[geburtsName]
-  * family = "Geburtsname"
-* name[rufName]
-  * given = "Klaus"
-* address
-  * line = "Testweg"
-  * postalCode = "12345" 
-  * city = "Köln"
-  * country = "DE"
-  * extension[planet].valueString = "Erde"
-  * extension[quadrant].valueCode = #alpha
-* extension[spezies][+].valueCodeableConcept = $SpeziesCodeSystem#AN "Android"
-* extension[spezies][+].valueCodeableConcept = $SpeziesCodeSystem#HS "Human"
-
 CodeSystem: QuadrantenDerMilchstrasse
 Title: "Quadranten der Milchstraße"
 Description: "Terminolgie Quadranten der Milchstraße"
@@ -137,10 +115,10 @@ RuleSet: Metadaten
 // Übung 7 
 Invariant: kvid-vs-meldeadresse
 Description: "kvID setzt Meldeadresse voraus"
-Expression: "Patient.identifier.where(system = 'http://fhir.de/sid/gkv/kvid-10').empty() or patient.address.where(country = 'DE').exists()"
-Severity: #warning
-
+Expression: "Patient.identifier.exists(system = 'http://fhir.de/sid/gkv/kvid-10') implies Patient.address.exists(country='DE')"
+Severity: #error
+// Übung 7
 Invariant: kvid-pattern
 Description: "kvid muss 10-Stellig sein - beginnend mit einem Großbuchstaben, gefolgt von neun Ziffern"
 Expression: "matches('^[A-Za-z][0-9]{9}$')"
-Severity: #warning
+Severity: #error
